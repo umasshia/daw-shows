@@ -1,3 +1,3 @@
 Show: economic-update
 Total Episodes: 599
-Scraped: 2026-11-30T02:08:33.725270
+Scraped: 2026-12-01T02:09:58.551383
