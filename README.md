@@ -114,7 +114,7 @@ The `episodes.csv` file contains the following columns:
 | `episode` | Episode number |
 | `season` | Season number (default: 1) |
 | `episode_type` | Type of episode (full, trailer, etc.) |
-| `description` | Full episode description (HTML stripped) |
+| `description` | Whole episode description as plain text, with a blank line between paragraphs |
 | `pub_date` | Publication date |
 | `duration` | Episode duration (HH:MM:SS format) |
 | `libsyn_link` | Direct link to libsyn episode page |

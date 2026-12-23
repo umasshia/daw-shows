@@ -50,6 +50,24 @@ def download_rss(show_name):
             return True
         return False
 
+def clean_description(markup):
+    """The feed's HTML as plain text, whole, with a blank line between paragraphs.
+
+    daw-site splits the text on that blank line (paragraphs in src/lib/format.mjs) and shortens
+    it where it needs to. Entities stay as they are: index.html and the show pages put this text
+    into HTML, where a decoded &lt; could become a tag.
+    """
+    text = re.sub(r'\s+', ' ', markup)
+    text = re.sub(r'</?(?:p|div|ul|ol|blockquote|h[1-6])\b[^>]*>', '\n\n', text, flags=re.IGNORECASE)
+    # Only the opening <li>: a closing one as well would put a blank line between two items.
+    text = re.sub(r'<(?:br|li)\b[^>]*>', '\n', text, flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', '', text)
+    # A tag that never closes has no > for the line above to find.
+    text = re.sub(r'<(?=[a-zA-Z/!?])[^>]*$', '', text)
+    text = re.sub(r' +', ' ', text)
+    text = re.sub(r' ?\n ?', '\n', text)
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
+
 def parse_rss(rss_file):
     """Parse RSS XML file"""
     try:
@@ -71,9 +89,7 @@ def parse_rss(rss_file):
             pub_date = item.findtext('pubDate', '').strip()
             description = item.findtext('description', '')
             
-            # Clean description
-            if description:
-                description = re.sub(r'<[^>]+>', '', description).strip()[:500]
+            description = clean_description(description)
             
             # Try to get duration from itunes:duration
             duration = item.findtext('{http://www.itunes.com/dtds/podcast-1.0.dtd}duration', '').strip()
