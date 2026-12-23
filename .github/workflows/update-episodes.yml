@@ -2,8 +2,9 @@ name: Update Episodes Daily
 
 on:
   schedule:
-    # Run at 2:00 AM UTC every day
-    - cron: '0 2 * * *'
+    # 05:10 UTC is 00:10 in New York in winter and 01:10 in summer. The site shows
+    # banners and events by date, so the rebuild has to come after midnight there.
+    - cron: '10 5 * * *'
   workflow_dispatch:  # Allow manual trigger from Actions tab
 
 permissions:
@@ -47,3 +48,38 @@ jobs:
             git commit -m "chore: auto-update episodes [skip ci]"
             git push
           fi
+
+  # Asks Cloudflare to rebuild daw-site, public and preview. It runs even when the job
+  # above failed, because dated content needs a new build either way. A separate job, so
+  # the hook URLs are never on the machine that installs yt-dlp.
+  rebuild:
+    needs: update
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Call the deploy hooks
+        env:
+          CF_HOOK_PUBLIC: ${{ secrets.CF_HOOK_PUBLIC }}
+          CF_HOOK_PREVIEW: ${{ secrets.CF_HOOK_PREVIEW }}
+        run: |
+          # The URL is the only credential a hook has, so nothing here prints it.
+          # Only a 2xx answer counts: curl's --fail would let a redirect pass as success.
+          status=0
+          call() {
+            if [ -z "$2" ]; then
+              echo "$1: missing"
+              status=1
+              return
+            fi
+            code=$(curl --silent --max-time 60 -o /dev/null -w '%{http_code}' -X POST "$2") || true
+            case "$code" in
+              2??) echo "$1: ok" ;;
+              *) echo "$1: failed $code"; status=1 ;;
+            esac
+          }
+          call public "$CF_HOOK_PUBLIC"
+          call preview "$CF_HOOK_PREVIEW"
+          exit "$status"
