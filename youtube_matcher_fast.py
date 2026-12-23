@@ -1,7 +1,23 @@
 #!/usr/bin/env python3
 """
-Fast YouTube Matcher with Caching
-Only fetches new videos and caches results
+Gives each episode its YouTube video, when it is sure which one that is.
+
+An episode gets a video when both titles are equal once spelling is evened out (title_key). A
+similarity score cannot decide this: "Capitalism's Crimes" is closer to "Capitalism's Craziness"
+than some episodes are to their own video. Stored videos are judged by the same rule on every
+run, and one that fails it is taken away: no video is better than another episode's.
+
+confirmed_videos.json holds the pairs a person has checked, for titles that are worded
+differently. To add one, use the episode's libsyn_link as the key:
+
+    "https://...libsyn.com/...": {"video": "<id>", "video_title": "<on YouTube>", "episode": "<title>"}
+
+"video" is what counts; the two titles are there so that a reader can judge the pair. An empty
+"video" means that the episode has none, for one that shares its title with another programme.
+A mistake in the file never stops the run: it is reported, and what it concerns stays as it is.
+
+    python3 youtube_matcher_fast.py            match, and warn about doubtful videos
+    python3 youtube_matcher_fast.py --check    only report them; exit 1 when there are any
 """
 
 import json
@@ -9,7 +25,6 @@ import csv
 import sys
 import subprocess
 from pathlib import Path
-from difflib import SequenceMatcher
 import re
 from datetime import datetime, timedelta
 
@@ -28,6 +43,19 @@ YOUTUBE_PLAYLISTS = {
     'the-dialectic-at-work': 'https://www.youtube.com/playlist?list=PLPJpiw1WYdTNjEmBz7JTKH9Dnfi3sWvfr',
     'ask-prof-wolff': 'https://www.youtube.com/playlist?list=PLPJpiw1WYdTPtnI9V-LaYVR97rmcCcFCQ',
 }
+
+CONFIRMED_FILE = 'confirmed_videos.json'
+VIDEO_ID = re.compile(r'[A-Za-z0-9_-]{11}')
+
+SHOW_NAME = re.compile(
+    r'^\s*(economic (update|udpate)|capitalism hits home|global capitalism( with richard d wolff)?'
+    r'|(the )?dialectic at work|ask prof wolff( live)?)\s*:[\s:]*')
+# Marks that do not make it another programme: a clip, a re-airing, a season number, a date.
+MARK = re.compile(r'[\[(](clip|repeat|full episode|s\d+ ?e\d+|\d{4} ?\d\d ?\d\d)[\])]')
+
+def quoted(text):
+    """Feed and YouTube text for the Action's log: one line, and nothing GitHub reads as a command"""
+    return json.dumps(str(text)).replace('##[', '## [')
 
 def load_cache():
     """Load cached YouTube matches"""
@@ -66,108 +94,174 @@ def fetch_playlist_videos(playlist_url):
             info = ydl.extract_info(playlist_url, download=False)
             if 'entries' in info:
                 for entry in info['entries']:
-                    if entry:
-                        videos.append({
-                            'title': entry.get('title', ''),
-                            'video_id': entry.get('id', ''),
-                            'url': f"https://www.youtube.com/watch?v={entry['id']}"
-                        })
+                    if entry and VIDEO_ID.fullmatch(entry.get('id') or ''):
+                        videos.append({'title': entry.get('title') or '', 'video_id': entry['id']})
     except Exception as e:
-        print(f"⚠️  Error fetching playlist: {e}")
+        print(f"⚠️  Error fetching playlist: {quoted(e)}")
     
     return videos
 
-def normalize_title(title):
-    """Normalize title for matching"""
-    title = re.sub(r'^(Economic Update|Capitalism Hits Home|Global Capitalism|Dialectic at Work|Ask Prof Wolff):\s*', '', title, flags=re.IGNORECASE)
-    title = re.sub(r'\[.*?\]', '', title)
-    title = ' '.join(title.split())
-    title = re.sub(r'[^\w\s]', '', title)
-    return title.lower().strip()
+def title_key(title):
+    """The title with spelling evened out; two titles agree when their keys are equal"""
+    title = re.sub(r"[.'\u2019]", '', title.lower())
+    title = MARK.sub('', SHOW_NAME.sub('', title))
+    title = title.replace('&', ' and ').replace('w/', 'with ')
+    title = re.sub(r'\b(vs|v)\b', 'versus', title)
+    title = re.sub(r'\bco-(ops?)\b', r'co\1', title)
+    return ' '.join(re.sub(r'[^\w\s]', ' ', title).split())
 
-def similarity_score(a, b):
-    """Calculate similarity (0-100)"""
-    a_norm = normalize_title(a)
-    b_norm = normalize_title(b)
-    if not a_norm or not b_norm:
-        return 0
-    return int(SequenceMatcher(None, a_norm, b_norm).ratio() * 100)
+def titles_agree(a, b):
+    return title_key(a) != '' and title_key(a) == title_key(b)
+
+def load_confirmed():
+    """The pairs a person has checked, and a line for each mistake in the file.
+
+    {libsyn_link: (video id or '', title)}, with None for an entry that makes no sense. The whole
+    answer is None when the file cannot be read: taking it for an empty list would strip the
+    episodes that depend on it of their videos.
+    """
+    try:
+        with open(CONFIRMED_FILE, 'r', encoding='utf-8') as f:
+            entries = dict(json.load(f).items())
+    except (OSError, ValueError, AttributeError) as e:
+        return None, [f"{CONFIRMED_FILE} cannot be read, so no video was changed: {quoted(e)}"]
+    pairs, mistakes = {}, []
+    for link, entry in entries.items():
+        video_id = entry.get('video') if isinstance(entry, dict) else None
+        if isinstance(video_id, str) and (video_id == '' or VIDEO_ID.fullmatch(video_id)):
+            pairs[link] = (video_id, str(entry.get('video_title') or '') if video_id else '')
+        else:
+            pairs[link] = None
+            mistakes.append(f"{CONFIRMED_FILE}: \"video\" is not a video id for {quoted(link)}")
+    return pairs, mistakes
+
+def set_video(ep, video_id, title):
+    """Store a video, or none when the id is empty. Returns whether anything changed."""
+    new = {
+        'youtube_url': f'https://www.youtube.com/watch?v={video_id}' if video_id else '',
+        'youtube_id': video_id,
+        'youtube_name': title,
+    }
+    changed = any(ep.get(key) != value for key, value in new.items())
+    ep.update(new)
+    return changed
+
+def correct_stored(episodes, confirmed):
+    """Put confirmed videos in place and take away the ones that are not sure. Returns how many changed."""
+    changed = 0
+    for ep in episodes:
+        link = ep.get('libsyn_link')
+        if link in confirmed:
+            if confirmed[link]:
+                changed += set_video(ep, *confirmed[link])
+        elif ep.get('youtube_id') and not titles_agree(ep.get('title', ''), ep.get('youtube_name', '')):
+            print(f"  took {quoted(ep['youtube_name'])} away from {quoted(ep.get('title', ''))}")
+            changed += set_video(ep, '', '')
+    return changed
+
+def sure_match(title, videos):
+    """The one video with this title. A clip counts only when there is no full video; two full ones are not sure."""
+    found = {v['video_id']: v for v in videos if titles_agree(title, v['title'])}
+    full = [v for v in found.values() if '[clip]' not in v['title'].lower()]
+    candidates = full or list(found.values())
+    return candidates[0] if len(candidates) == 1 else None
+
+def find_problems(episodes, confirmed):
+    """Video ids on episodes with different titles, unless a person confirmed each of them"""
+    users = {}
+    for ep in episodes:
+        if ep.get('youtube_id'):
+            users.setdefault(ep['youtube_id'], []).append(ep)
+    return {
+        video_id: eps for video_id, eps in users.items()
+        if len({title_key(ep.get('title', '')) for ep in eps}) > 1
+        and not all((confirmed.get(ep.get('libsyn_link')) or [''])[0] == video_id for ep in eps)
+    }
+
+def report_problems(prefix):
+    """Print one line per mistake in the confirmed list and per doubtful video. Returns how many there are."""
+    confirmed, mistakes = load_confirmed()
+    for mistake in mistakes:
+        print(f"{prefix}{mistake}")
+    count = len(mistakes)
+    if confirmed is None:
+        return count
+    for show in SHOWS:
+        json_file = Path(f'shows/{show}/data/episodes.json')
+        if not json_file.exists():
+            continue
+        with open(json_file, 'r', encoding='utf-8') as f:
+            problems = find_problems(json.load(f), confirmed)
+        for video_id, eps in problems.items():
+            titles = ', '.join(quoted(ep.get('title', '')) for ep in eps)
+            print(f"{prefix}{show}: video {quoted(video_id)} is on different episodes: {titles}")
+        count += len(problems)
+    return count
+
+def save_episodes(json_file, episodes):
+    """Save in the form scraper_multi.py uses, so that a night without news leaves no difference in Git"""
+    with open(json_file, 'w', encoding='utf-8') as f:
+        json.dump(episodes, f, indent=2, ensure_ascii=False)
 
 def process_show(show_name):
     """Process one show - match episodes from official playlist"""
-    print(f"\nProcessing {show_name}...", end=" ", flush=True)
-    
-    data_dir = Path(f'shows/{show_name}/data')
-    json_file = data_dir / 'episodes.json'
-    
+    print(f"\nProcessing {show_name}...")
+
+    json_file = Path(f'shows/{show_name}/data/episodes.json')
     if not json_file.exists():
-        print(f"❌ File not found")
+        print("❌ File not found")
         return
-    
-    # Load episodes
-    with open(json_file, 'r') as f:
+
+    with open(json_file, 'r', encoding='utf-8') as f:
         episodes = json.load(f)
-    
-    # Count missing YouTube URLs
-    missing = [ep for ep in episodes if not ep.get('youtube_url')]
-    
+    confirmed, _ = load_confirmed()  # report_problems prints the mistakes, once for all shows
+    if confirmed is None:
+        print("❌ The confirmed list cannot be read, nothing changed")
+        return
+
+    # Before the download, so that a wrong video goes even when YouTube does not answer.
+    corrected = correct_stored(episodes, confirmed)
+    if corrected:
+        save_episodes(json_file, episodes)
+        print(f"  Corrected {corrected} stored videos")
+
+    missing = [ep for ep in episodes if not ep.get('youtube_id') and ep.get('libsyn_link') not in confirmed]
     if not missing:
-        print(f"✓ All {len(episodes)} episodes have YouTube links")
+        print("✓ No episode needs a video")
         return
-    
-    print(f"Found {len(missing)} episodes without YouTube, fetching playlist...")
-    
-    # Fetch official playlist
-    playlist_url = YOUTUBE_PLAYLISTS.get(show_name)
-    if not playlist_url:
-        print(f"❌ No playlist URL for {show_name}")
-        return
-    
-    videos = fetch_playlist_videos(playlist_url)
+
+    print(f"  {len(missing)} episodes without a video, fetching playlist...")
+    videos = fetch_playlist_videos(YOUTUBE_PLAYLISTS[show_name])
     if not videos:
-        print(f"❌ Could not fetch playlist videos")
+        print("❌ Could not fetch playlist videos")
         return
-    
-    print(f"\n  Fetched {len(videos)} videos from playlist")
-    
+    print(f"  Fetched {len(videos)} videos from playlist")
+
+    taken = {pair[0] for pair in confirmed.values() if pair}
+    free = [v for v in videos if v['video_id'] not in taken]
     matched = 0
-    # Match episodes to videos based on title similarity
     for ep in missing:
-        ep_title = ep.get('title', '')
-        
-        # Find best matching video
-        best_match = None
-        best_score = 50  # Minimum threshold
-        
-        for video in videos:
-            score = similarity_score(ep_title, video['title'])
-            if score > best_score:
-                best_score = score
-                best_match = video
-        
-        if best_match:
-            ep['youtube_url'] = best_match['url']
-            ep['youtube_id'] = best_match['video_id']
-            ep['youtube_name'] = best_match['title']
-            matched += 1
-            print(".", end="", flush=True)
-        else:
-            print("_", end="", flush=True)
-    
-    print(f"\n  ✓ Matched {matched}/{len(missing)}")
-    
-    # Save results
-    with open(json_file, 'w') as f:
-        json.dump(episodes, f, indent=2)
+        match = sure_match(ep.get('title', ''), free)
+        if match:
+            matched += set_video(ep, match['video_id'], match['title'])
+    print(f"  ✓ Matched {matched}/{len(missing)}")
+    if matched:
+        save_episodes(json_file, episodes)
 
 if __name__ == '__main__':
+    if '--check' in sys.argv[1:]:
+        problems = report_problems('')
+        print(f"check: {problems} problems")
+        sys.exit(1 if problems else 0)
+
     print("=" * 50)
-    print("Fast YouTube Matcher (with caching)")
+    print("Fast YouTube Matcher")
     print("=" * 50)
     
     for show in SHOWS:
         process_show(show)
-    
+    report_problems('::warning::')
+
     print("\n" + "=" * 50)
     print("✓ Complete!")
     print("=" * 50)
