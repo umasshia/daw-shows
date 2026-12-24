@@ -204,6 +204,12 @@ def read_episodes(json_file):
         for field in TEXT_FIELDS:
             if not isinstance(ep.get(field, ''), str):
                 return None, f'the {field} of entry {number} of {len(episodes)} is not text'
+        # Every field, also one that is not used here: save_episodes writes the whole entry.
+        for field, value in ep.items():
+            try:
+                json.dumps({field: value}, ensure_ascii=False).encode('utf-8')
+            except UnicodeEncodeError:
+                return None, f'the {quoted(field)} of entry {number} of {len(episodes)} cannot be written as UTF-8'
     return episodes, None
 
 def report_problems(prefix):
@@ -243,8 +249,9 @@ def report_problems(prefix):
 
 def save_episodes(json_file, episodes):
     """Save in the form scraper_multi.py uses, so that a night without news leaves no difference in Git"""
-    with open(json_file, 'w', encoding='utf-8') as f:
-        json.dump(episodes, f, indent=2, ensure_ascii=False)
+    # Opening the file empties it, so the text is encoded first: when that fails, the old file stays.
+    data = json.dumps(episodes, indent=2, ensure_ascii=False).encode('utf-8')
+    Path(json_file).write_bytes(data)
 
 def process_show(show_name):
     """Process one show - match episodes from official playlist"""

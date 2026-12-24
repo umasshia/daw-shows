@@ -215,6 +215,13 @@ class MatcherTest(unittest.TestCase):
         self.assertEqual(self.after[0]['youtube_id'], 'ccccccccccc')
         self.assertIn('Women’s', self.file().read_text(encoding='utf-8'))
 
+    def test_a_failed_save_leaves_the_old_file(self):
+        self.store([episode('Fear')])
+        before = self.file().read_bytes()
+        with self.assertRaises(UnicodeEncodeError):
+            matcher.save_episodes(self.file(), [episode('Doom'), {**episode('Dread'), 'title': '\ud800'}])
+        self.assertEqual(self.file().read_bytes(), before)
+
     def ids(self):
         return [e['youtube_id'] for e in json.loads(self.file().read_text(encoding='utf-8'))]
 
@@ -327,6 +334,11 @@ class MatcherTest(unittest.TestCase):
             json.dumps([{**good, 'title': None}]): 'the title of entry 1 of 1 is not text',
             json.dumps([good, {**good, 'title': 7}]): 'the title of entry 2 of 2 is not text',
             json.dumps([{**stored, 'youtube_name': None}]): 'the youtube_name of entry 1 of 1 is not text',
+            json.dumps([good, {**stored, 'title': '\ud800'}]): 'the "title" of entry 2 of 2 cannot be written as UTF-8',
+            json.dumps([{**good, 'description': 'a \ud800 b'}]): 'the "description" of entry 1 of 1 cannot be written as UTF-8',
+            json.dumps([{**good, 'extra': ['a', '\ud800']}]): 'the "extra" of entry 1 of 1 cannot be written as UTF-8',
+            json.dumps([{**good, 'A\n::error::x ##[error]\ud800': ''}]):
+                r'the "A\n::error::x ## [error]\ud800" of entry 1 of 1 cannot be written as UTF-8',
             cut_off: json.dumps(str(broken.exception)),
         }
         other = 'ask-prof-wolff'
