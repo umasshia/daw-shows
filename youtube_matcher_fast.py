@@ -20,8 +20,7 @@ A link that matches no episode is reported too: it is mistyped, its episode has 
 feed, or its show has no episodes.json.
 
 An episodes.json of the wrong shape is reported and its show left as it is; the scraper writes the
-file anew when it gets the show's feed. It keeps a stored youtube_id or youtube_name, though: a
-wrong one has to be corrected in the file by hand.
+file anew when it gets the show's feed.
 
     python3 youtube_matcher_fast.py            match, and warn about doubtful videos
     python3 youtube_matcher_fast.py --check    only report them; exit 1 when there are any

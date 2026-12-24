@@ -29,6 +29,8 @@ LOCAL_RSS = {
     'ask-prof-wolff': 'rss/ask prof wolff.xml',
 }
 
+VIDEO_FIELDS = ('youtube_url', 'youtube_id', 'youtube_name')
+
 def download_rss(show_name):
     """Download fresh RSS feed and save locally"""
     url = RSS_FEEDS[show_name]
@@ -160,10 +162,12 @@ def merge_episodes(new_episodes, existing_map):
         link = ep.get('libsyn_link', '')
         if link in existing_map:
             old = existing_map[link]
-            # Preserve YouTube data and scraped_date from existing
-            for key in ('youtube_url', 'youtube_id', 'youtube_name', 'scraped_date'):
-                if old.get(key):
-                    ep[key] = old[key]
+            # An id or a name that is not text makes the matcher skip the whole show, and a wrong
+            # address goes unreported. When all three are empty, the matcher looks the video up.
+            if all(isinstance(old.get(key), str) for key in VIDEO_FIELDS):
+                ep.update({key: old[key] for key in VIDEO_FIELDS})
+            if old.get('scraped_date'):
+                ep['scraped_date'] = old['scraped_date']
         else:
             new_count += 1
         merged.append(ep)

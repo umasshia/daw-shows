@@ -53,5 +53,41 @@ class DescriptionTest(unittest.TestCase):
         self.assertEqual(self.read('<p>Use &lt;b&gt; here</p>'), 'Use &lt;b&gt; here')
 
 
+class StoredVideoTest(unittest.TestCase):
+    LINK = 'https://example.libsyn.com/fear'
+    STORED = {
+        'title': 'Fear',
+        'libsyn_link': LINK,
+        'youtube_url': 'https://www.youtube.com/watch?v=ccccccccccc',
+        'youtube_id': 'ccccccccccc',
+        'youtube_name': 'Fear',
+        'scraped_date': '2026-01-02T03:04:05',
+    }
+
+    def merge(self, stored):
+        """The address, id, name and date of an episode in the feed, once merged with this stored entry."""
+        with tempfile.TemporaryDirectory() as folder:
+            feed = Path(folder) / 'feed.xml'
+            feed.write_text(f'<rss><channel><item><title>Fear</title><link>{self.LINK}</link></item></channel></rss>', encoding='utf-8')
+            episodes = scraper.parse_rss(feed)
+        (episode,), new_count = scraper.merge_episodes(episodes, {self.LINK: stored})
+        self.assertEqual(new_count, 0)
+        return [episode[field] for field in ('youtube_url', 'youtube_id', 'youtube_name', 'scraped_date')]
+
+    def test_a_stored_video_is_kept(self):
+        self.assertEqual(self.merge(self.STORED),
+                         ['https://www.youtube.com/watch?v=ccccccccccc', 'ccccccccccc', 'Fear', '2026-01-02T03:04:05'])
+
+    def test_a_video_with_a_field_that_is_not_text_is_left_out(self):
+        for field in ('youtube_url', 'youtube_id', 'youtube_name'):
+            without = {key: value for key, value in self.STORED.items() if key != field}
+            for wrong in ({field: 7}, {field: ['x']}, {field: None}, {}):
+                with self.subTest(field=field, stored=wrong or 'missing'):
+                    self.assertEqual(self.merge({**without, **wrong}), ['', '', '', '2026-01-02T03:04:05'])
+
+    def test_a_video_without_an_address_is_kept_as_stored(self):
+        self.assertEqual(self.merge({**self.STORED, 'youtube_url': ''}), ['', 'ccccccccccc', 'Fear', '2026-01-02T03:04:05'])
+
+
 if __name__ == '__main__':
     unittest.main()
