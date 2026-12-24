@@ -299,6 +299,75 @@ class MatcherTest(unittest.TestCase):
         self.assertNotIn('##[', nightly.stdout)
         self.assertFalse([line for line in nightly.stdout.splitlines() if line.lstrip().startswith('::error')], nightly.stdout)
 
+    def spoil(self, text, show=SHOW):
+        self.store([], show)
+        self.file(show).write_text(text, encoding='utf-8')
+
+    def unreadable(self, reason, show=SHOW):
+        return f'{show}: the episode data cannot be read, so its videos were not changed: {reason}'
+
+    def test_a_spoiled_episode_file_is_reported_and_its_show_skipped(self):
+        good, cut_off = episode('Fear'), '[{"title": "Fear",'
+        with self.assertRaises(ValueError) as broken:
+            json.loads(cut_off)
+        cases = {
+            '{}': 'expected a list of episodes',
+            'null': 'expected a list of episodes',
+            '[null]': 'entry 1 of 1 is not an object',
+            '[7]': 'entry 1 of 1 is not an object',
+            '[[]]': 'entry 1 of 1 is not an object',
+            json.dumps([good, None]): 'entry 2 of 2 is not an object',
+            json.dumps([good, {**good, 'libsyn_link': ['a']}]): 'the libsyn_link of entry 2 of 2 is not text',
+            json.dumps([{**good, 'libsyn_link': None}]): 'the libsyn_link of entry 1 of 1 is not text',
+            cut_off: json.dumps(str(broken.exception)),
+        }
+        other = 'ask-prof-wolff'
+        # The show's confirmed links cannot be looked up, so they are not reported as matching no episode.
+        self.confirm({'https://example.libsyn.com/one': ('ccccccccccc', 'Fear')})
+        for text, reason in cases.items():
+            with self.subTest(text):
+                self.spoil(text)
+                self.store([episode('Doom')], other)
+                check = self.run_script('--check')
+                self.assertEqual((check.returncode, check.stdout.splitlines()), (1, [self.unreadable(reason), 'check: 1 problems']), check.stderr)
+                nightly = self.run_script(playlist=[video('ddddddddddd', 'Doom')])
+                self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, ['::warning::' + self.unreadable(reason)]), nightly.stderr)
+                self.assertEqual(self.file().read_text(encoding='utf-8'), text)
+                self.assertEqual(json.loads(self.file(other).read_text(encoding='utf-8'))[0]['youtube_id'], 'ddddddddddd')
+
+    def test_every_spoiled_show_is_reported(self):
+        self.spoil('[null]')
+        self.spoil('{}', 'capitalism-hits-home')
+        self.store([episode('Fear', 'ccccccccccc', 'Fear'), episode('Doom', 'ccccccccccc', 'Doom')], 'ask-prof-wolff')
+        lines = [
+            self.unreadable('entry 1 of 1 is not an object'),
+            self.unreadable('expected a list of episodes', 'capitalism-hits-home'),
+            'ask-prof-wolff: video "ccccccccccc" is on different episodes: "Fear", "Doom"',
+        ]
+        check = self.run_script('--check')
+        self.assertEqual((check.returncode, check.stdout.splitlines()), (1, [*lines, 'check: 3 problems']), check.stderr)
+        nightly = self.run_script()
+        self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, ['::warning::' + line for line in lines]), nightly.stderr)
+
+    def test_a_broken_list_and_a_spoiled_show_together(self):
+        (self.root / 'confirmed_videos.json').write_text('[]', encoding='utf-8')
+        self.spoil('[{"title": "Fear",')
+        check = self.run_script('--check')
+        self.assertEqual((check.returncode, check.stdout.splitlines()[-1:]), (1, ['check: 1 problems']), check.stderr)
+        nightly = self.run_script()
+        self.assertEqual((nightly.returncode, len(self.warnings(nightly))), (0, 1), nightly.stderr)
+        self.assertIn('confirmed_videos.json cannot be read', self.warnings(nightly)[0])
+
+    def test_an_episode_without_a_link_is_used(self):
+        entry = episode('Fear')
+        del entry['libsyn_link']
+        self.store([entry])
+        check = self.run_script('--check')
+        self.assertEqual((check.returncode, check.stdout.splitlines()), (0, ['check: 0 problems']), check.stderr)
+        nightly = self.run_script(playlist=[video('ccccccccccc', 'Fear')])
+        self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, []), nightly.stderr)
+        self.assertEqual(self.ids(), ['ccccccccccc'])
+
     def test_the_script_reports_two_titles_with_one_video(self):
         shared = 'https://example.libsyn.com/one'
         self.confirm({shared: ('ccccccccccc', 'Fear')})

@@ -19,6 +19,9 @@ A mistake in the file never stops the run: it is reported, and what it concerns 
 A link that matches no episode is reported too: it is mistyped, its episode has left the podcast
 feed, or its show has no episodes.json.
 
+An episodes.json of the wrong shape is reported and its show left as it is; the scraper writes the
+file anew when it gets the show's feed.
+
     python3 youtube_matcher_fast.py            match, and warn about doubtful videos
     python3 youtube_matcher_fast.py --check    only report them; exit 1 when there are any
 """
@@ -185,8 +188,25 @@ def find_problems(episodes, confirmed):
         and not all((confirmed.get(ep.get('libsyn_link')) or [''])[0] == video_id for ep in eps)
     }
 
+def read_episodes(json_file):
+    """The episodes in the file and None, or None and why they cannot be used"""
+    try:
+        with open(json_file, 'r', encoding='utf-8') as f:
+            episodes = json.load(f)
+    except ValueError as e:
+        return None, quoted(e)
+    if not isinstance(episodes, list):
+        return None, 'expected a list of episodes'
+    for number, ep in enumerate(episodes, 1):
+        if not isinstance(ep, dict):
+            return None, f'entry {number} of {len(episodes)} is not an object'
+        if not isinstance(ep.get('libsyn_link', ''), str):
+            return None, f'the libsyn_link of entry {number} of {len(episodes)} is not text'
+    return episodes, None
+
 def report_problems(prefix):
-    """Print one line per mistake in the confirmed list and per doubtful video. Returns how many there are."""
+    """Print one line per mistake in the confirmed list, per show whose episodes cannot be read and
+    per doubtful video. Returns how many there are."""
     confirmed, mistakes = load_confirmed()
     for mistake in mistakes:
         print(f"{prefix}{mistake}")
@@ -194,18 +214,25 @@ def report_problems(prefix):
     if confirmed is None:
         return count
     links = set()
+    all_read = True
     for show in SHOWS:
         json_file = Path(f'shows/{show}/data/episodes.json')
         if not json_file.exists():
             continue
-        with open(json_file, 'r', encoding='utf-8') as f:
-            episodes = json.load(f)
+        episodes, mistake = read_episodes(json_file)
+        if mistake:
+            print(f"{prefix}{show}: the episode data cannot be read, so its videos were not changed: {mistake}")
+            count += 1
+            all_read = False
+            continue
         links.update(ep.get('libsyn_link') for ep in episodes)
         problems = find_problems(episodes, confirmed)
         for video_id, eps in problems.items():
             titles = ', '.join(quoted(ep.get('title', '')) for ep in eps)
             print(f"{prefix}{show}: video {quoted(video_id)} is on different episodes: {titles}")
         count += len(problems)
+    if not all_read:
+        return count  # a confirmed link may belong to an episode that could not be read
     for link in confirmed:
         if link not in links:
             print(f"{prefix}{CONFIRMED_FILE}: {quoted(link)} matches no episode")
@@ -226,9 +253,12 @@ def process_show(show_name):
         print("❌ File not found")
         return
 
-    with open(json_file, 'r', encoding='utf-8') as f:
-        episodes = json.load(f)
-    confirmed, _ = load_confirmed()  # report_problems prints the mistakes, once for all shows
+    # report_problems prints the mistakes, after all shows; without a confirmed list, only that one.
+    episodes, mistake = read_episodes(json_file)
+    if mistake:
+        print("❌ The episode data cannot be read, nothing changed")
+        return
+    confirmed, _ = load_confirmed()
     if confirmed is None:
         print("❌ The confirmed list cannot be read, nothing changed")
         return
