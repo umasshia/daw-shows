@@ -255,6 +255,56 @@ class MatcherTest(unittest.TestCase):
                 check = self.run_script('--check')
                 self.assertEqual((check.returncode, check.stdout.splitlines()[-1:]), (1, ['check: 1 problems']), check.stderr)
 
+    def broken_title(self, link):
+        return f'confirmed_videos.json: "video_title" cannot be written as UTF-8 for "{link}"'
+
+    def test_a_confirmed_title_that_cannot_be_written_is_a_mistake(self):
+        link = 'https://example.libsyn.com/one'
+        cases = {
+            'ddddddddddd': self.broken_title(link),
+            '': self.broken_title(link),
+            'too-short': f'confirmed_videos.json: "video" is not a video id for "{link}"',
+        }
+        for video_id, line in cases.items():
+            with self.subTest(video_id):
+                self.confirm({link: (video_id, 'Fear \ud800')})
+                self.store([episode('Dread', 'ccccccccccc', 'Fear', link), episode('New')])
+                check = self.run_script('--check')
+                self.assertEqual((check.returncode, check.stdout.splitlines()), (1, [line, 'check: 1 problems']), check.stderr)
+                nightly = self.run_script(playlist=[video('eeeeeeeeeee', 'New')])
+                self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, ['::warning::' + line]), nightly.stderr)
+                self.assertEqual(self.ids(), ['ccccccccccc', 'eeeeeeeeeee'])
+
+    def test_a_video_with_a_broken_confirmed_title_stays_taken(self):
+        link = 'https://example.libsyn.com/2018'
+        self.confirm({link: ('ccccccccccc', '\ud800')})
+        self.store([episode('Doing Better', link=link), episode('We Can Do Better')])
+        nightly = self.run_script(playlist=[video('ccccccccccc', 'We Can Do Better')])
+        self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, ['::warning::' + self.broken_title(link)]), nightly.stderr)
+        self.assertEqual(self.ids(), ['', ''])
+
+    def test_a_shared_video_with_a_broken_confirmed_title_is_one_mistake(self):
+        a, b = 'https://example.libsyn.com/a', 'https://example.libsyn.com/b'
+        self.confirm({a: ('ccccccccccc', 'Three Kinds'), b: ('ccccccccccc', '\ud800')})
+        self.store([episode('3 Kinds', 'ccccccccccc', 'Three Kinds', a), episode('Three Sorts', 'ccccccccccc', 'Three Kinds', b)])
+        check = self.run_script('--check')
+        self.assertEqual((check.returncode, check.stdout.splitlines()), (1, [self.broken_title(b), 'check: 1 problems']), check.stderr)
+
+    def test_a_broken_confirmed_title_cannot_give_the_log_a_command(self):
+        self.confirm({'A\n::error::x ##[error]y \ud800': ('ccccccccccc', '\ud800')})
+        self.store([episode('New')])
+        nightly = self.run_script()
+        # The second one: no episode has this link.
+        self.assertEqual((nightly.returncode, len(self.warnings(nightly))), (0, 2), nightly.stdout + nightly.stderr)
+        self.assertNotIn('##[', nightly.stdout)
+        self.assertFalse([line for line in nightly.stdout.splitlines() if line.lstrip().startswith('::error')], nightly.stdout)
+
+    def test_a_playlist_title_that_cannot_be_written_is_left_out(self):
+        self.store([episode('Fear'), episode('New')])
+        nightly = self.run_script(playlist=[video('ddddddddddd', 'Fear \ud800'), video('eeeeeeeeeee', 'New')])
+        self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, []), nightly.stderr)
+        self.assertEqual(self.ids(), ['', 'eeeeeeeeeee'])
+
     def test_a_pair_without_a_title_is_used(self):
         link = 'https://example.libsyn.com/one'
         (self.root / 'confirmed_videos.json').write_text(json.dumps({link: {'video': 'ccccccccccc'}}), encoding='utf-8')

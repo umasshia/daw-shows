@@ -154,6 +154,14 @@ def load_existing_episodes(show_name):
             return {}
     return {}
 
+def can_be_written(value):
+    """Whether UTF-8 can write this value from a JSON file; half of a surrogate pair ("\\ud800") it cannot"""
+    try:
+        json.dumps(value, ensure_ascii=False).encode('utf-8')
+        return True
+    except UnicodeEncodeError:
+        return False
+
 def merge_episodes(new_episodes, existing_map):
     """Merge new episodes with existing data, preserving YouTube info and scraped_date"""
     merged = []
@@ -162,11 +170,12 @@ def merge_episodes(new_episodes, existing_map):
         link = ep.get('libsyn_link', '')
         if link in existing_map:
             old = existing_map[link]
-            # An id or a name that is not text makes the matcher skip the whole show, and a wrong
-            # address goes unreported. When all three are empty, the matcher looks the video up.
-            if all(isinstance(old.get(key), str) for key in VIDEO_FIELDS):
+            # An id or a name that is not text makes the matcher skip the whole show, a wrong address
+            # goes unreported, and text that UTF-8 cannot write stops the save. When all three are
+            # empty, the matcher looks the video up.
+            if all(isinstance(old.get(key), str) and can_be_written(old[key]) for key in VIDEO_FIELDS):
                 ep.update({key: old[key] for key in VIDEO_FIELDS})
-            if old.get('scraped_date'):
+            if old.get('scraped_date') and can_be_written(old['scraped_date']):
                 ep['scraped_date'] = old['scraped_date']
         else:
             new_count += 1
@@ -185,8 +194,9 @@ def save_episodes(show_name, episodes):
 
     # Save to JSON
     json_file = data_dir / 'episodes.json'
-    with open(json_file, 'w', encoding='utf-8') as f:
-        json.dump(episodes, f, indent=2, ensure_ascii=False)
+    # Opening the file empties it, so the text is encoded first: when that fails, the old file stays.
+    data = json.dumps(episodes, indent=2, ensure_ascii=False).encode('utf-8')
+    json_file.write_bytes(data)
 
     # Save metadata
     metadata_file = data_dir / 'metadata.txt'

@@ -4,6 +4,8 @@ Each test writes a small feed into a temp directory and reads it with parse_rss,
 downloads a feed or touches the real data.
 """
 
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -87,6 +89,37 @@ class StoredVideoTest(unittest.TestCase):
 
     def test_a_video_without_an_address_is_kept_as_stored(self):
         self.assertEqual(self.merge({**self.STORED, 'youtube_url': ''}), ['', 'ccccccccccc', 'Fear', '2026-01-02T03:04:05'])
+
+    def test_a_video_with_a_field_that_cannot_be_written_is_left_out(self):
+        for field in ('youtube_url', 'youtube_id', 'youtube_name'):
+            with self.subTest(field):
+                self.assertEqual(self.merge({**self.STORED, field: '\ud800'}), ['', '', '', '2026-01-02T03:04:05'])
+
+    def test_a_date_that_cannot_be_written_is_replaced(self):
+        for wrong in ('\ud800', ['\ud800']):
+            with self.subTest(wrong):
+                *video, date = self.merge({**self.STORED, 'scraped_date': wrong})
+                self.assertEqual(video, ['https://www.youtube.com/watch?v=ccccccccccc', 'ccccccccccc', 'Fear'])
+                self.assertRegex(str(date), r'^\d{4}-\d\d-\d\dT')
+
+    def test_a_video_title_beyond_ascii_is_kept(self):
+        for title in ('Women\u2019s Work', '\U0001f600'):
+            with self.subTest(title):
+                self.assertEqual(self.merge({**self.STORED, 'youtube_name': title})[2], title)
+
+
+class SaveTest(unittest.TestCase):
+    def test_a_failed_save_leaves_the_old_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(folder)
+            self.assertTrue(scraper.save_episodes('fear', [{'title': 'Fear'}]))
+            file = Path(folder) / 'shows/fear/data/episodes.json'
+            before = file.read_bytes()
+            self.assertEqual(json.loads(before), [{'title': 'Fear'}])
+            with self.assertRaises(UnicodeEncodeError):
+                scraper.save_episodes('fear', [{'title': 'Doom'}, {'title': '\ud800'}])
+            self.assertEqual(file.read_bytes(), before)
 
 
 if __name__ == '__main__':

@@ -65,6 +65,14 @@ def quoted(text):
     """Feed and YouTube text for the Action's log: one line, and nothing GitHub reads as a command"""
     return json.dumps(str(text)).replace('##[', '## [')
 
+def can_be_written(value):
+    """Whether UTF-8 can write this value from a JSON file; half of a surrogate pair ("\\ud800") it cannot"""
+    try:
+        json.dumps(value, ensure_ascii=False).encode('utf-8')
+        return True
+    except UnicodeEncodeError:
+        return False
+
 def load_cache():
     """Load cached YouTube matches"""
     if Path(CACHE_FILE).exists():
@@ -102,7 +110,7 @@ def fetch_playlist_videos(playlist_url):
             info = ydl.extract_info(playlist_url, download=False)
             if 'entries' in info:
                 for entry in info['entries']:
-                    if entry and VIDEO_ID.fullmatch(entry.get('id') or ''):
+                    if entry and VIDEO_ID.fullmatch(entry.get('id') or '') and can_be_written(entry.get('title')):
                         videos.append({'title': entry.get('title') or '', 'video_id': entry['id']})
     except Exception as e:
         print(f"⚠️  Error fetching playlist: {quoted(e)}")
@@ -127,9 +135,10 @@ def is_clip(title):
 def load_confirmed():
     """The pairs a person has checked, and a line for each mistake in the file.
 
-    {libsyn_link: (video id or '', title)}, with None for an entry that makes no sense. The whole
-    answer is None when the file cannot be read: taking it for an empty list would strip the
-    episodes that depend on it of their videos.
+    {libsyn_link: (video id or '', title)}, with None for an entry that makes no sense. A title of
+    None is one that cannot be stored: the episode stays as it is, but the video is still confirmed,
+    so that no other episode gets it. The whole answer is None when the file cannot be read: taking
+    it for an empty list would strip the episodes that depend on it of their videos.
     """
     try:
         with open(CONFIRMED_FILE, 'r', encoding='utf-8') as f:
@@ -140,7 +149,12 @@ def load_confirmed():
     for link, entry in entries.items():
         video_id = entry.get('video') if isinstance(entry, dict) else None
         if isinstance(video_id, str) and (video_id == '' or VIDEO_ID.fullmatch(video_id)):
-            pairs[link] = (video_id, str(entry.get('video_title') or '') if video_id else '')
+            title = str(entry.get('video_title') or '')
+            if can_be_written(title):
+                pairs[link] = (video_id, title if video_id else '')
+            else:
+                pairs[link] = (video_id, None)
+                mistakes.append(f"{CONFIRMED_FILE}: \"video_title\" cannot be written as UTF-8 for {quoted(link)}")
         else:
             pairs[link] = None
             mistakes.append(f"{CONFIRMED_FILE}: \"video\" is not a video id for {quoted(link)}")
@@ -163,7 +177,7 @@ def correct_stored(episodes, confirmed):
     for ep in episodes:
         link = ep.get('libsyn_link')
         if link in confirmed:
-            if confirmed[link]:
+            if confirmed[link] and confirmed[link][1] is not None:
                 changed += set_video(ep, *confirmed[link])
         elif ep.get('youtube_id') and not titles_agree(ep.get('title', ''), ep.get('youtube_name', '')):
             print(f"  took {quoted(ep.get('youtube_name', ''))} away from {quoted(ep.get('title', ''))}")
