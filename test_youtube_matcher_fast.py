@@ -264,6 +264,41 @@ class MatcherTest(unittest.TestCase):
         self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, []), nightly.stderr)
         self.assertEqual(self.ids(), ['', ''])
 
+    def test_a_confirmed_link_without_an_episode_is_reported(self):
+        link, typo = 'https://example.libsyn.com/one', 'https://example.libsyn.com/onne'
+        for video_id, mistakes in (('ddddddddddd', 1), ('', 1), ('not an id', 2)):
+            with self.subTest(video_id):
+                self.confirm({link: ('ccccccccccc', 'Fear'), typo: (video_id, 'Gloom')})
+                self.store([episode('Dread', 'ccccccccccc', 'Fear', link), episode('New')])
+                check = self.run_script('--check')
+                self.assertEqual((check.returncode, check.stdout.splitlines()[-1:]), (1, [f'check: {mistakes} problems']), check.stderr)
+                nightly = self.run_script()
+                self.assertEqual(nightly.returncode, 0, nightly.stderr)
+                self.assertEqual(self.ids(), ['ccccccccccc', ''])
+                for lines in (check.stdout.splitlines()[:-1], self.warnings(nightly)):
+                    self.assertEqual(len(lines), mistakes, lines)
+                    self.assertTrue(all(f'"{typo}"' in line for line in lines), lines)
+                    self.assertEqual(sum('matches no episode' in line for line in lines), 1, lines)
+
+    def test_a_confirmed_link_may_be_in_any_show(self):
+        links = {show: f'https://example.libsyn.com/{show}' for show in matcher.SHOWS}
+        self.confirm({link: ('ccccccccccc', 'Fear') for link in links.values()})
+        for show, link in links.items():
+            self.store([episode('Dread', 'ccccccccccc', 'Fear', link)], show)
+        check = self.run_script('--check')
+        self.assertEqual((check.returncode, check.stdout.splitlines()), (0, ['check: 0 problems']), check.stderr)
+        nightly = self.run_script()
+        self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, []), nightly.stderr)
+
+    def test_a_confirmed_link_cannot_give_the_log_a_command(self):
+        self.confirm({'A\n::error::x ##[error]y': ('ccccccccccc', 'Fear')})
+        self.store([episode('New')])
+        nightly = self.run_script()
+        self.assertEqual((nightly.returncode, len(self.warnings(nightly))), (0, 1), nightly.stdout)
+        self.assertIn('::error::x', self.warnings(nightly)[0])
+        self.assertNotIn('##[', nightly.stdout)
+        self.assertFalse([line for line in nightly.stdout.splitlines() if line.lstrip().startswith('::error')], nightly.stdout)
+
     def test_the_script_reports_two_titles_with_one_video(self):
         shared = 'https://example.libsyn.com/one'
         self.confirm({shared: ('ccccccccccc', 'Fear')})

@@ -16,6 +16,8 @@ differently. To add one, use the episode's libsyn_link as the key:
 "video" is what counts; the two titles are there so that a reader can judge the pair. An empty
 "video" means that the episode has none, for one that shares its title with another programme.
 A mistake in the file never stops the run: it is reported, and what it concerns stays as it is.
+A link that matches no episode is reported too: it is mistyped, its episode has left the podcast
+feed, or its show has no episodes.json.
 
     python3 youtube_matcher_fast.py            match, and warn about doubtful videos
     python3 youtube_matcher_fast.py --check    only report them; exit 1 when there are any
@@ -191,16 +193,23 @@ def report_problems(prefix):
     count = len(mistakes)
     if confirmed is None:
         return count
+    links = set()
     for show in SHOWS:
         json_file = Path(f'shows/{show}/data/episodes.json')
         if not json_file.exists():
             continue
         with open(json_file, 'r', encoding='utf-8') as f:
-            problems = find_problems(json.load(f), confirmed)
+            episodes = json.load(f)
+        links.update(ep.get('libsyn_link') for ep in episodes)
+        problems = find_problems(episodes, confirmed)
         for video_id, eps in problems.items():
             titles = ', '.join(quoted(ep.get('title', '')) for ep in eps)
             print(f"{prefix}{show}: video {quoted(video_id)} is on different episodes: {titles}")
         count += len(problems)
+    for link in confirmed:
+        if link not in links:
+            print(f"{prefix}{CONFIRMED_FILE}: {quoted(link)} matches no episode")
+            count += 1
     return count
 
 def save_episodes(json_file, episodes):
