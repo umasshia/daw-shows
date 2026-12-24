@@ -140,6 +140,42 @@ class MatcherTest(unittest.TestCase):
             video('ccccccccccc', 'Morality and Economics [CLIP]'), video('ddddddddddd', 'Morality and Economics')])
         self.assertEqual(ids, ['ddddddddddd'])
 
+    def test_a_stored_clip_gives_way_to_the_full_video(self):
+        for mark in ('[CLIP]', '[Clip]', '(clip)'):
+            with self.subTest(mark):
+                clip = f'Economic Update: Morality & Economics {mark}'
+                ids, _ = self.run_show([episode('Morality and Economics', 'ccccccccccc', clip)], [
+                    video('ccccccccccc', clip), video('ddddddddddd', 'Economic Update: Morality & Economics')])
+                self.assertEqual(ids, ['ddddddddddd'])
+                self.assertEqual(self.after[0]['youtube_url'], 'https://www.youtube.com/watch?v=ddddddddddd')
+                self.assertEqual(self.after[0]['youtube_name'], 'Economic Update: Morality & Economics')
+
+    def test_a_stored_clip_stays_when_no_full_video_is_sure(self):
+        self.confirm({'https://example.libsyn.com/other': ('eeeeeeeeeee', 'Fear')})
+        cases = {
+            'two full videos': ([video('ddddddddddd', 'Fear'), video('fffffffffff', 'Economic Update: Fear')], None),
+            'only another clip': ([video('ddddddddddd', 'Economic Update: Fear [CLIP]')], None),
+            'neither': ([video('ddddddddddd', 'Fear and More')], None),
+            'confirmed for another episode': ([video('eeeeeeeeeee', 'Fear')], None),
+            'no download': ([], 'no network'),
+        }
+        for name, (playlist, error) in cases.items():
+            with self.subTest(name):
+                ids, _ = self.run_show([episode('Fear', 'ccccccccccc', 'Fear [CLIP]')], playlist, error)
+                self.assertEqual(ids, ['ccccccccccc'])
+
+    def test_a_confirmed_clip_stays(self):
+        link = 'https://example.libsyn.com/one'
+        for confirmed_id in ('ccccccccccc', 'not an id'):
+            with self.subTest(confirmed_id):
+                self.confirm({link: (confirmed_id, 'Fear [CLIP]')})
+                ids, _ = self.run_show([episode('Fear', 'ccccccccccc', 'Fear [CLIP]', link)], [video('ddddddddddd', 'Fear')])
+                self.assertEqual(ids, ['ccccccccccc'])
+
+    def test_a_stored_full_video_is_not_exchanged(self):
+        ids, _ = self.run_show([episode('Fear', 'ccccccccccc', 'Fear'), episode('New')], [video('ddddddddddd', 'Fear')])
+        self.assertEqual(ids, ['ccccccccccc', ''])
+
     def test_two_full_videos_with_one_title_leave_the_episode_empty(self):
         ids, _ = self.run_show([episode('Inflation and Labor Shortage')], [
             video('ccccccccccc', 'Inflation and Labor Shortage'), video('ddddddddddd', 'Inflation & Labor Shortage')])

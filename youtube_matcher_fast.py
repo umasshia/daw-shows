@@ -5,7 +5,8 @@ Gives each episode its YouTube video, when it is sure which one that is.
 An episode gets a video when both titles are equal once spelling is evened out (title_key). A
 similarity score cannot decide this: "Capitalism's Crimes" is closer to "Capitalism's Craziness"
 than some episodes are to their own video. Stored videos are judged by the same rule on every
-run, and one that fails it is taken away: no video is better than another episode's.
+run, and one that fails it is taken away: no video is better than another episode's. A stored clip
+is kept until the same rule is sure of a full video, or for good if confirmed_videos.json names it.
 
 confirmed_videos.json holds the pairs a person has checked, for titles that are worded
 differently. To add one, use the episode's libsyn_link as the key:
@@ -51,6 +52,7 @@ SHOW_NAME = re.compile(
     r'^\s*(economic (update|udpate)|capitalism hits home|global capitalism( with richard d wolff)?'
     r'|(the )?dialectic at work|ask prof wolff( live)?)\s*:[\s:]*')
 # Marks that do not make it another programme: a clip, a re-airing, a season number, a date.
+# is_clip reads the clip mark too: a new way to write it goes into both.
 MARK = re.compile(r'[\[(](clip|repeat|full episode|s\d+ ?e\d+|\d{4} ?\d\d ?\d\d)[\])]')
 
 def quoted(text):
@@ -113,6 +115,9 @@ def title_key(title):
 def titles_agree(a, b):
     return title_key(a) != '' and title_key(a) == title_key(b)
 
+def is_clip(title):
+    return re.search(r'[\[(]clip[\])]', title.lower()) is not None
+
 def load_confirmed():
     """The pairs a person has checked, and a line for each mistake in the file.
 
@@ -162,7 +167,7 @@ def correct_stored(episodes, confirmed):
 def sure_match(title, videos):
     """The one video with this title. A clip counts only when there is no full video; two full ones are not sure."""
     found = {v['video_id']: v for v in videos if titles_agree(title, v['title'])}
-    full = [v for v in found.values() if '[clip]' not in v['title'].lower()]
+    full = [v for v in found.values() if not is_clip(v['title'])]
     candidates = full or list(found.values())
     return candidates[0] if len(candidates) == 1 else None
 
@@ -226,11 +231,13 @@ def process_show(show_name):
         print(f"  Corrected {corrected} stored videos")
 
     missing = [ep for ep in episodes if not ep.get('youtube_id') and ep.get('libsyn_link') not in confirmed]
-    if not missing:
+    clips = [ep for ep in episodes if ep.get('youtube_id') and is_clip(ep.get('youtube_name', ''))
+             and ep.get('libsyn_link') not in confirmed]
+    if not missing and not clips:
         print("✓ No episode needs a video")
         return
 
-    print(f"  {len(missing)} episodes without a video, fetching playlist...")
+    print(f"  {len(missing)} episodes without a video, {len(clips)} with a clip, fetching playlist...")
     videos = fetch_playlist_videos(YOUTUBE_PLAYLISTS[show_name])
     if not videos:
         print("❌ Could not fetch playlist videos")
@@ -245,7 +252,14 @@ def process_show(show_name):
         if match:
             matched += set_video(ep, match['video_id'], match['title'])
     print(f"  ✓ Matched {matched}/{len(missing)}")
-    if matched:
+    exchanged = 0
+    for ep in clips:
+        match = sure_match(ep.get('title', ''), free)
+        # Without a full video, sure_match answers with a clip.
+        if match and not is_clip(match['title']):
+            print(f"  Exchanged clip {quoted(ep['youtube_id'])} for {quoted(match['video_id'])}")
+            exchanged += set_video(ep, match['video_id'], match['title'])
+    if matched or exchanged:
         save_episodes(json_file, episodes)
 
 if __name__ == '__main__':
