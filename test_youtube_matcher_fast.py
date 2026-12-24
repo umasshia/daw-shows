@@ -308,6 +308,7 @@ class MatcherTest(unittest.TestCase):
 
     def test_a_spoiled_episode_file_is_reported_and_its_show_skipped(self):
         good, cut_off = episode('Fear'), '[{"title": "Fear",'
+        stored = episode('Fear', 'ccccccccccc', 'Fear')
         with self.assertRaises(ValueError) as broken:
             json.loads(cut_off)
         cases = {
@@ -319,6 +320,13 @@ class MatcherTest(unittest.TestCase):
             json.dumps([good, None]): 'entry 2 of 2 is not an object',
             json.dumps([good, {**good, 'libsyn_link': ['a']}]): 'the libsyn_link of entry 2 of 2 is not text',
             json.dumps([{**good, 'libsyn_link': None}]): 'the libsyn_link of entry 1 of 1 is not text',
+            json.dumps([good, {**stored, 'youtube_id': ['a']}]): 'the youtube_id of entry 2 of 2 is not text',
+            json.dumps([{**stored, 'youtube_id': None}]): 'the youtube_id of entry 1 of 1 is not text',
+            json.dumps([{**stored, 'youtube_id': 7}]): 'the youtube_id of entry 1 of 1 is not text',
+            json.dumps([{**stored, 'title': None}]): 'the title of entry 1 of 1 is not text',
+            json.dumps([{**good, 'title': None}]): 'the title of entry 1 of 1 is not text',
+            json.dumps([good, {**good, 'title': 7}]): 'the title of entry 2 of 2 is not text',
+            json.dumps([{**stored, 'youtube_name': None}]): 'the youtube_name of entry 1 of 1 is not text',
             cut_off: json.dumps(str(broken.exception)),
         }
         other = 'ask-prof-wolff'
@@ -367,6 +375,19 @@ class MatcherTest(unittest.TestCase):
         nightly = self.run_script(playlist=[video('ccccccccccc', 'Fear')])
         self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, []), nightly.stderr)
         self.assertEqual(self.ids(), ['ccccccccccc'])
+
+    def test_a_missing_field_is_used_as_an_empty_one(self):
+        ids_afterwards = {'title': '', 'youtube_id': 'ddddddddddd', 'youtube_name': 'ddddddddddd'}
+        for field, video_id in ids_afterwards.items():
+            with self.subTest(field):
+                entry = episode('Fear', 'ccccccccccc', 'Fear')
+                del entry[field]
+                self.store([entry])
+                check = self.run_script('--check')
+                self.assertEqual((check.returncode, check.stdout.splitlines()), (0, ['check: 0 problems']), check.stderr)
+                nightly = self.run_script(playlist=[video('ddddddddddd', 'Fear')])
+                self.assertEqual((nightly.returncode, self.warnings(nightly)), (0, []), nightly.stderr)
+                self.assertEqual(self.ids(), [video_id])
 
     def test_the_script_reports_two_titles_with_one_video(self):
         shared = 'https://example.libsyn.com/one'

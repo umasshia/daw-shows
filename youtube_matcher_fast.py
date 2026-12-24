@@ -20,7 +20,8 @@ A link that matches no episode is reported too: it is mistyped, its episode has 
 feed, or its show has no episodes.json.
 
 An episodes.json of the wrong shape is reported and its show left as it is; the scraper writes the
-file anew when it gets the show's feed.
+file anew when it gets the show's feed. It keeps a stored youtube_id or youtube_name, though: a
+wrong one has to be corrected in the file by hand.
 
     python3 youtube_matcher_fast.py            match, and warn about doubtful videos
     python3 youtube_matcher_fast.py --check    only report them; exit 1 when there are any
@@ -52,6 +53,7 @@ YOUTUBE_PLAYLISTS = {
 
 CONFIRMED_FILE = 'confirmed_videos.json'
 VIDEO_ID = re.compile(r'[A-Za-z0-9_-]{11}')
+TEXT_FIELDS = ('libsyn_link', 'title', 'youtube_id', 'youtube_name')
 
 SHOW_NAME = re.compile(
     r'^\s*(economic (update|udpate)|capitalism hits home|global capitalism( with richard d wolff)?'
@@ -165,7 +167,7 @@ def correct_stored(episodes, confirmed):
             if confirmed[link]:
                 changed += set_video(ep, *confirmed[link])
         elif ep.get('youtube_id') and not titles_agree(ep.get('title', ''), ep.get('youtube_name', '')):
-            print(f"  took {quoted(ep['youtube_name'])} away from {quoted(ep.get('title', ''))}")
+            print(f"  took {quoted(ep.get('youtube_name', ''))} away from {quoted(ep.get('title', ''))}")
             changed += set_video(ep, '', '')
     return changed
 
@@ -200,8 +202,9 @@ def read_episodes(json_file):
     for number, ep in enumerate(episodes, 1):
         if not isinstance(ep, dict):
             return None, f'entry {number} of {len(episodes)} is not an object'
-        if not isinstance(ep.get('libsyn_link', ''), str):
-            return None, f'the libsyn_link of entry {number} of {len(episodes)} is not text'
+        for field in TEXT_FIELDS:
+            if not isinstance(ep.get(field, ''), str):
+                return None, f'the {field} of entry {number} of {len(episodes)} is not text'
     return episodes, None
 
 def report_problems(prefix):
