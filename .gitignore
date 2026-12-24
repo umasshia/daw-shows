@@ -5,7 +5,7 @@
 # Downloaded RSS feeds (re-fetched on each run)
 rss/
 
-# But DO track episode data for serving on GitHub Pages
+# But DO track episode data: daw-site downloads it at build time
 !shows/**/*.json
 
 # Python

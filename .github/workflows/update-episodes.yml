@@ -34,9 +34,6 @@ jobs:
       - name: Run fast YouTube matcher (with caching)
         run: python youtube_matcher_fast.py
 
-      - name: Generate HTML frontends
-        run: python generate_index.py
-
       - name: Commit and push changes
         run: |
           git config --local user.email "action@github.com"

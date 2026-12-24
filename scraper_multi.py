@@ -54,8 +54,8 @@ def clean_description(markup):
     """The feed's HTML as plain text, whole, with a blank line between paragraphs.
 
     daw-site splits the text on that blank line (paragraphs in src/lib/format.mjs) and shortens
-    it where it needs to. Entities stay as they are: index.html and the show pages put this text
-    into HTML, where a decoded &lt; could become a tag.
+    it where it needs to. Entities stay as they are: a decoded &lt; could become a tag in a page
+    that puts this text into HTML.
     """
     text = re.sub(r'\s+', ' ', markup)
     text = re.sub(r'</?(?:p|div|ul|ol|blockquote|h[1-6])\b[^>]*>', '\n\n', text, flags=re.IGNORECASE)
