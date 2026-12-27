@@ -13,6 +13,9 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+    # rebuild waits for this job, and without a limit GitHub lets it run for 6 hours.
+    # It normally takes about half a minute.
+    timeout-minutes: 10
     
     steps:
       - name: Checkout repo
